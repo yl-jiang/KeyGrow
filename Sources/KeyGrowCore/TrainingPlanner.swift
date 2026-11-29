@@ -1,7 +1,9 @@
 import Foundation
 
-/// 自适应训练规划：只从最近最多 5 场历史快照派生，不维护重复的全局进度表。
+/// 自适应训练规划：最近 50 场滑动窗口，10 场半衰期指数衰减，不维护重复的全局进度表。
 public struct TrainingPlanner: Sendable {
+    public static let sessionWindow = 50
+    public static let halfLifeSessions = 10.0
     /// 触发弱键所需的最少样本与最少错误（单次一个错误不能触发）
     public static let minimumTotalAttempts = 20
     public static let minimumKeyAttempts = 20
@@ -14,7 +16,7 @@ public struct TrainingPlanner: Sendable {
     public init() {}
 
     public func makePlan(recent sessions: [SessionSnapshot], previous: TrainingPlan?) -> TrainingPlan {
-        let sessions = Array(sessions.suffix(5))
+        let sessions = Array(sessions.suffix(Self.sessionWindow))
         let flat = sessions.flatMap(\.keyStats)
         let totalAttempts = flat.reduce(0) { $0 + $1.attempts }
         guard totalAttempts >= Self.minimumTotalAttempts else {
@@ -23,7 +25,7 @@ public struct TrainingPlanner: Sendable {
                 targetRatio: 0.1,
                 level: .beginner,
                 streaks: [:],
-                explanation: "最近五场的击键样本还不足 \(Self.minimumTotalAttempts) 次，先完成几场智能练习后再生成弱键目标。"
+                explanation: "近期击键样本还不足 \(Self.minimumTotalAttempts) 次，先完成几场智能练习后再生成弱键目标。"
             )
         }
 
@@ -31,10 +33,12 @@ public struct TrainingPlanner: Sendable {
         var errors: [String: Int] = [:]
         var weightedAttempts: [String: Double] = [:]
         var weightedErrors: [String: Double] = [:]
-        var sessionMedians: [String: [Duration]] = [:]
+        var intervalSamples: [String: [(duration: Duration, weight: Double)]] = [:]
+        var allIntervalSamples: [(duration: Duration, weight: Double)] = []
         for (index, session) in sessions.enumerated() {
-            // 时间递增权重：最旧 1 → 最新 n，近期表现对错误率影响更大
-            let weight = Double(index + 1)
+            // 最新场次 age = 0，每向前 10 场权重减半；窗口内较早记录仍有贡献
+            let age = Double(sessions.count - index - 1)
+            let weight = pow(0.5, age / Self.halfLifeSessions)
             for stat in session.keyStats where stat.attempts > 0 {
                 // 英文字母按键大小写归一，E/e 作为同一物理键参与弱键训练
                 let character = Self.normalizedKey(stat.character)
@@ -43,11 +47,13 @@ public struct TrainingPlanner: Sendable {
                 weightedAttempts[character, default: 0] += weight * Double(stat.attempts)
                 weightedErrors[character, default: 0] += weight * Double(stat.errors)
                 if let median = stat.medianInterval {
-                    sessionMedians[character, default: []].append(median)
+                    let sample = (duration: median, weight: weight)
+                    intervalSamples[character, default: []].append(sample)
+                    allIntervalSamples.append(sample)
                 }
             }
         }
-        let globalMedian = Self.median(sessionMedians.values.flatMap { $0 })
+        let globalMedian = Self.weightedMedian(allIntervalSamples)
 
         struct Candidate {
             let character: String
@@ -61,7 +67,7 @@ public struct TrainingPlanner: Sendable {
             guard errorCount >= Self.minimumKeyErrors else { continue }
             let weightedTotal = weightedAttempts[character] ?? 0
             let errorRate = weightedTotal > 0 ? (weightedErrors[character] ?? 0) / weightedTotal : 0
-            let median = Self.median(sessionMedians[character] ?? [])
+            let median = Self.weightedMedian(intervalSamples[character] ?? [])
             let relative: Double
             if let median, let globalMedian, Self.seconds(globalMedian) > 0 {
                 relative = Self.seconds(median) / Self.seconds(globalMedian)
@@ -118,7 +124,7 @@ public struct TrainingPlanner: Sendable {
             return TrainingPlan(
                 targetCharacters: [],
                 targetRatio: 0.1,
-                level: level(forAccuracy: overallAccuracy(attempts: attempts, errors: errors)),
+                level: level(forAccuracy: overallAccuracy(attempts: weightedAttempts, errors: weightedErrors)),
                 streaks: [:],
                 explanation: message
             )
@@ -147,7 +153,7 @@ public struct TrainingPlanner: Sendable {
             }
             parts.append(text)
         }
-        let accuracy = overallAccuracy(attempts: attempts, errors: errors)
+        let accuracy = overallAccuracy(attempts: weightedAttempts, errors: weightedErrors)
         var explanation = "建议重点练习：" + parts.joined(separator: "；") + "。"
         switch level(forAccuracy: accuracy) {
         case .advanced:
@@ -175,7 +181,7 @@ public struct TrainingPlanner: Sendable {
         return character
     }
 
-    private func overallAccuracy(attempts: [String: Int], errors: [String: Int]) -> Double {
+    private func overallAccuracy(attempts: [String: Double], errors: [String: Double]) -> Double {
         let total = attempts.values.reduce(0, +)
         guard total > 0 else { return 0 }
         let errorTotal = errors.values.reduce(0, +)
@@ -203,5 +209,19 @@ public struct TrainingPlanner: Sendable {
         let n = sorted.count
         if n % 2 == 1 { return sorted[n / 2] }
         return (sorted[n / 2 - 1] + sorted[n / 2]) / 2
+    }
+
+    private static func weightedMedian(_ samples: [(duration: Duration, weight: Double)]) -> Duration? {
+        let sorted = samples.sorted { $0.duration < $1.duration }
+        let totalWeight = sorted.reduce(0) { $0 + $1.weight }
+        guard totalWeight > 0 else { return nil }
+        var accumulated = 0.0
+        for sample in sorted {
+            accumulated += sample.weight
+            if accumulated >= totalWeight / 2 {
+                return sample.duration
+            }
+        }
+        return sorted.last?.duration
     }
 }

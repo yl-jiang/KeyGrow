@@ -133,7 +133,7 @@ extension PracticeSession {
     }
 }
 
-/// SwiftData 持久化与训练计划派生。自适应只从最近五场派生，不维护重复的全局进度表。
+/// SwiftData 持久化与训练计划派生。自适应从最近 50 场按 10 场半衰期派生，不维护重复的全局进度表。
 @MainActor
 final class SessionStore: ObservableObject {
     private var context: ModelContext?
@@ -176,7 +176,7 @@ final class SessionStore: ObservableObject {
         try context.save()
         // previous 必须是"上一场实际计划"：智能场用本场 plan，自由场用最近智能计划
         let previous = mode == .smart ? (plan ?? latestPlan) : latestPlan
-        latestPlan = TrainingPlanner().makePlan(recent: try recentSnapshots(limit: 5), previous: previous)
+        latestPlan = TrainingPlanner().makePlan(recent: try recentSnapshots(limit: TrainingPlanner.sessionWindow), previous: previous)
     }
 
     /// 最近 limit 场（按时间升序，供权重计算：最旧 → 最新）。
