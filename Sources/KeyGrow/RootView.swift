@@ -62,6 +62,9 @@ struct RootView: View {
         }
         .tint(Theme.accent)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: showsSidebar)
+        .onReceive(NotificationCenter.default.publisher(for: .keyGrowOpenSettings)) { _ in
+            selection = .settings
+        }
         .onAppear {
             store.attach(modelContext)
             controller.attach(store)
