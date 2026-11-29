@@ -38,12 +38,49 @@ enum TypingSound: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+enum ErrorSound: String, CaseIterable, Identifiable, Sendable {
+    case bell = "error-bell"
+    case basso = "Basso"
+    case glass = "Glass"
+    case ping = "Ping"
+    case pop = "Pop"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .bell: "铃声"
+        case .basso: "低沉"
+        case .glass: "玻璃"
+        case .ping: "清亮"
+        case .pop: "轻快"
+        }
+    }
+}
+
 @MainActor
 final class SoundEffectPlayer {
     private var sampleData: [TypingSound: [Data]] = [:]
     private var nextVariant: [TypingSound: Int] = [:]
     private var activePlayers: [AVAudioPlayer] = []
-    private var errorData: Data?
+    private var errorData: [ErrorSound: Data] = [:]
+    private var warmupPlayers: [TypingSound: AVAudioPlayer] = [:]
+    private var warmupErrorPlayers: [ErrorSound: AVAudioPlayer] = [:]
+
+    /// 提前初始化音频链路，避免首个输入事件承担 AVAudioPlayer 冷启动。
+    func prepare(_ effect: TypingSound) {
+        guard warmupPlayers[effect] == nil,
+              let sample = samples(for: effect)?.first,
+              let player = Self.preparedPlayer(with: sample) else { return }
+        warmupPlayers[effect] = player
+    }
+
+    func prepareError(_ effect: ErrorSound) {
+        guard warmupErrorPlayers[effect] == nil,
+              let data = data(for: effect),
+              let player = Self.preparedPlayer(with: data) else { return }
+        warmupErrorPlayers[effect] = player
+    }
 
     @discardableResult
     func play(_ effect: TypingSound, volume: Float = 0.75) -> Bool {
@@ -54,12 +91,28 @@ final class SoundEffectPlayer {
     }
 
     @discardableResult
-    func playError() -> Bool {
-        if errorData == nil, let url = Bundle.module.url(forResource: "error-bell", withExtension: "wav") {
-            errorData = try? Data(contentsOf: url)
+    func playError(_ effect: ErrorSound) -> Bool {
+        guard let data = data(for: effect) else { return false }
+        return play(data, volume: 0.35)
+    }
+
+    private func data(for effect: ErrorSound) -> Data? {
+        if errorData[effect] == nil {
+            let url = effect == .bell
+                ? Bundle.module.url(forResource: effect.rawValue, withExtension: "wav")
+                : URL(fileURLWithPath: "/System/Library/Sounds/\(effect.rawValue).aiff")
+            if let url {
+                errorData[effect] = try? Data(contentsOf: url)
+            }
         }
-        guard let errorData else { return false }
-        return play(errorData, volume: 0.35)
+        return errorData[effect]
+    }
+
+    private static func preparedPlayer(with data: Data) -> AVAudioPlayer? {
+        guard let player = try? AVAudioPlayer(data: data), player.prepareToPlay() else { return nil }
+        player.volume = 0
+        guard player.play() else { return nil }
+        return player
     }
 
     private func play(_ data: Data, volume: Float) -> Bool {

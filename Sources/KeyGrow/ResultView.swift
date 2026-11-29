@@ -1,10 +1,36 @@
-import Charts
 import SwiftUI
 import KeyGrowCore
 
 struct ResultView: View {
     let result: SessionResult
     @ObservedObject var controller: PracticeController
+    @State private var pendingAction: PendingAction?
+
+    private enum PendingAction {
+        case next
+        case retry
+
+        var title: String {
+            switch self {
+            case .next: "开始下一场智能练习？"
+            case .retry: "使用相同文本重新练习？"
+            }
+        }
+
+        var confirmTitle: String {
+            switch self {
+            case .next: "下一场"
+            case .retry: "重新练习"
+            }
+        }
+
+        var message: String {
+            switch self {
+            case .next: "将根据最近练习表现生成新的练习内容。"
+            case .retry: "将使用与刚才完全相同的文本重新练习。"
+            }
+        }
+    }
 
     var body: some View {
         ScrollView {
@@ -27,22 +53,20 @@ struct ResultView: View {
                 .font(Theme.mono(14))
                 .foregroundColor(Theme.textSecondary)
 
-                speedChart
-                    .frame(height: 180)
-                    .padding(.horizontal, 8)
+                SpeedChartView(samples: result.samples, finalWPM: result.metrics.wpm)
 
                 weakKeysSection
                 planSection
 
                 HStack(spacing: 16) {
-                    Button("继续智能练习") { controller.continueSmart() }
+                    Button("继续智能练习") { pendingAction = .next }
                         .buttonStyle(.borderedProminent)
                         .tint(Theme.accent)
                         .foregroundColor(Theme.accentForeground)
                         .controlSize(.large)
                         .keyboardShortcut("n", modifiers: [])
                         .help("下一场练习（N）")
-                    Button("同文重试") { controller.retrySameText() }
+                    Button("同文重试") { pendingAction = .retry }
                         .buttonStyle(.bordered)
                         .tint(Theme.accent)
                         .controlSize(.large)
@@ -53,9 +77,30 @@ struct ResultView: View {
             }
             .frame(maxWidth: 760)
             .padding(.horizontal, 40)
+            .frame(maxWidth: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.background)
+        .alert(
+            pendingAction?.title ?? "",
+            isPresented: Binding(
+                get: { pendingAction != nil },
+                set: { if !$0 { pendingAction = nil } }
+            ),
+            presenting: pendingAction
+        ) { action in
+            Button("取消", role: .cancel) {}
+                .keyboardShortcut(.cancelAction)
+            Button(action.confirmTitle) {
+                switch action {
+                case .next: controller.continueSmart()
+                case .retry: controller.retrySameText()
+                }
+            }
+            .keyboardShortcut(.defaultAction)
+        } message: { action in
+            Text(action.message)
+        }
     }
 
     private func metricItem(title: String, value: String, emphasized: Bool = false) -> some View {
@@ -67,30 +112,6 @@ struct ResultView: View {
                 .font(.system(size: 13))
                 .foregroundColor(Theme.textSecondary)
         }
-    }
-
-    private var speedChart: some View {
-        Chart {
-            ForEach(result.samples, id: \.second) { sample in
-                LineMark(
-                    x: .value("秒", sample.second),
-                    y: .value("WPM", sample.rawWPM),
-                    series: .value("系列", "Raw")
-                )
-                .interpolationMethod(.linear)
-                .foregroundStyle(Theme.textSecondary)
-                LineMark(
-                    x: .value("秒", sample.second),
-                    y: .value("WPM", sample.correctWPM),
-                    series: .value("系列", "正确")
-                )
-                .interpolationMethod(.linear)
-                .foregroundStyle(Theme.accent)
-            }
-        }
-        .chartYAxisLabel("WPM")
-        .chartXAxisLabel("秒")
-        .chartLegend(.visible)
     }
 
     /// 慢速判定：本场所有 median interval 的中位数 × TrainingPlanner.slowThreshold，

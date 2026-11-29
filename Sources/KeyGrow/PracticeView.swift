@@ -10,9 +10,11 @@ struct PracticeView: View {
     @AppStorage("typingSoundEnabled") private var typingSoundEnabled = false
     @AppStorage("errorSoundEnabled") private var errorSoundEnabled = true
     @AppStorage("typingSound") private var typingSound: TypingSound = .typewriter
+    @AppStorage("errorSound") private var errorSound: ErrorSound = .bell
     @AppStorage("allowCapitals") private var allowCapitals = false
     @AppStorage("allowNumbers") private var allowNumbers = false
     @AppStorage("allowSymbols") private var allowSymbols = false
+    @State private var showsDurationPicker = false
     private let timer = Timer.publish(every: 0.1, on: .main, in: .common).autoconnect()
 
     var body: some View {
@@ -26,15 +28,16 @@ struct PracticeView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.background)
         .onAppear {
-            defaultDuration = defaultDuration == 120 ? 120 : 60
+            defaultDuration = max(60, defaultDuration)
             controller.setPracticeVisible(true)
             syncSettings()
         }
         .onDisappear { controller.setPracticeVisible(false) }
-        .onChange(of: defaultDuration) { _, _ in syncSettings() }
+        .onChange(of: defaultDuration) { _, value in controller.setDuration(value) }
         .onChange(of: showLiveMetrics) { _, _ in syncSettings() }
         .onChange(of: typingSoundEnabled) { _, _ in syncSettings() }
         .onChange(of: errorSoundEnabled) { _, _ in syncSettings() }
+        .onChange(of: errorSound) { _, _ in syncSettings() }
         .onChange(of: typingSound) { _, _ in syncSettings() }
         .onChange(of: allowCapitals) { _, _ in syncSettings() }
         .onChange(of: allowNumbers) { _, _ in syncSettings() }
@@ -57,6 +60,7 @@ struct PracticeView: View {
             typingSoundEnabled: typingSoundEnabled,
             typingSound: typingSound,
             errorSoundEnabled: errorSoundEnabled,
+            errorSound: errorSound,
             wordOptions: WordOptions(
                 allowCapitals: allowCapitals,
                 allowNumbers: allowNumbers,
@@ -72,10 +76,17 @@ struct PracticeView: View {
                     optionButton(title: controller.mode == .smart ? "智能" : "自由", label: "练习模式") {
                         controller.setMode(controller.mode == .smart ? .free : .smart)
                     }
-                    optionButton(title: "\(controller.duration) 秒", label: "练习时长") {
-                        let newDuration = controller.duration == 60 ? 120 : 60
-                        controller.setDuration(newDuration)
-                        defaultDuration = newDuration
+                    optionButton(
+                        title: DurationPicker.title(for: controller.duration),
+                        label: "练习时长",
+                        hint: "点击设置"
+                    ) {
+                        showsDurationPicker = true
+                    }
+                    .popover(isPresented: $showsDurationPicker, arrowEdge: .top) {
+                        DurationPicker(value: $defaultDuration)
+                            .padding(20)
+                            .frame(width: 360)
                     }
                     HStack(spacing: 12) {
                         modifierButton("Aa", isOn: $allowCapitals, label: "包含大小写")
@@ -96,7 +107,7 @@ struct PracticeView: View {
                             .font(.system(size: 12))
                             .foregroundColor(Theme.textSecondary)
                     }
-                    Text(String(format: "%.0f", controller.remainingSeconds))
+                    Text(DurationPicker.title(for: Int(controller.remainingSeconds.rounded())))
                         .font(Theme.mono(18, weight: .semibold))
                         .foregroundColor(Theme.accent)
                         .monospacedDigit()
@@ -147,7 +158,7 @@ struct PracticeView: View {
         }
     }
 
-    private func optionButton(title: String, label: String, action: @escaping () -> Void) -> some View {
+    private func optionButton(title: String, label: String, hint: String = "点击切换", action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 13, weight: .medium))
@@ -158,7 +169,7 @@ struct PracticeView: View {
         }
         .buttonStyle(.plain)
         .fixedSize()
-        .help("\(label)：\(title)，点击切换")
+        .help("\(label)：\(title)，\(hint)")
         .accessibilityLabel(label)
         .accessibilityValue(title)
     }

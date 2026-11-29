@@ -33,6 +33,7 @@ final class PracticeController: ObservableObject {
     private var typingSoundEnabled = false
     private var errorSoundEnabled = true
     private var typingSound: TypingSound = .typewriter
+    private var errorSound: ErrorSound = .bell
     private var wordOptions: WordOptions = .plain
     private var engine: TypingEngine?
     private var hasSaved = false
@@ -74,6 +75,7 @@ final class PracticeController: ObservableObject {
         typingSoundEnabled: Bool,
         typingSound: TypingSound,
         errorSoundEnabled: Bool,
+        errorSound: ErrorSound,
         wordOptions: WordOptions
     ) {
         let optionsChanged = settingsSynced && self.wordOptions != wordOptions
@@ -81,10 +83,17 @@ final class PracticeController: ObservableObject {
         self.typingSoundEnabled = typingSoundEnabled
         self.typingSound = typingSound
         self.errorSoundEnabled = errorSoundEnabled
+        self.errorSound = errorSound
         self.wordOptions = wordOptions
+        if typingSoundEnabled {
+            soundPlayer.prepare(typingSound)
+            if errorSoundEnabled {
+                soundPlayer.prepareError(errorSound)
+            }
+        }
         if !settingsSynced {
             settingsSynced = true
-            duration = defaultDuration == 120 ? 120 : 60
+            duration = max(60, defaultDuration)
             sessionPlan = store?.loadLatestPlan() ?? sessionPlan
             begin(keepText: false)
         } else if optionsChanged {
@@ -101,7 +110,7 @@ final class PracticeController: ObservableObject {
     }
 
     func setDuration(_ newDuration: Int) {
-        let normalized = newDuration == 120 ? 120 : 60
+        let normalized = max(60, newDuration)
         guard normalized != duration else { return }
         duration = normalized
         begin(keepText: false)
@@ -145,7 +154,7 @@ final class PracticeController: ObservableObject {
     }
 
     private func makeText() -> String {
-        let count = duration == 120 ? 440 : 220
+        let count = max(220, Int((Double(duration) / 60 * 220).rounded(.up)))
         let seed = UInt64(Date.now.timeIntervalSince1970 * 1000) ^ UInt64.random(in: .min ... .max)
         let generator = WordGenerator(seed: seed)
         let targets = mode == .smart ? (store?.latestPlan?.targetCharacters ?? sessionPlan?.targetCharacters ?? []) : []
@@ -191,7 +200,7 @@ final class PracticeController: ObservableObject {
 
     private func playTypingSound(isError: Bool = false) {
         guard typingSoundEnabled else { return }
-        if isError && errorSoundEnabled, soundPlayer.playError() { return }
+        if isError && errorSoundEnabled, soundPlayer.playError(errorSound) { return }
         soundPlayer.play(typingSound)
     }
 

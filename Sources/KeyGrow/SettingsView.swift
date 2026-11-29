@@ -8,6 +8,7 @@ struct SettingsView: View {
     @AppStorage("typingSoundEnabled") private var typingSoundEnabled = false
     @AppStorage("errorSoundEnabled") private var errorSoundEnabled = true
     @AppStorage("typingSound") private var typingSound: TypingSound = .typewriter
+    @AppStorage("errorSound") private var errorSound: ErrorSound = .bell
     @AppStorage("allowCapitals") private var allowCapitals = false
     @AppStorage("allowNumbers") private var allowNumbers = false
     @AppStorage("allowSymbols") private var allowSymbols = false
@@ -19,13 +20,10 @@ struct SettingsView: View {
         ScrollView {
             VStack(spacing: 24) {
                 settingsSection("练习") {
-                    Picker("默认时长", selection: $defaultDuration) {
-                        Text("60 秒").tag(60)
-                        Text("120 秒").tag(120)
-                    }
-                    .onChange(of: defaultDuration) { _, value in
-                        controller.setDuration(value)
-                    }
+                    DurationPicker(value: $defaultDuration)
+                        .onChange(of: defaultDuration) { _, value in
+                            controller.setDuration(value)
+                        }
                     Toggle("显示实时指标", isOn: $showLiveMetrics)
                 }
                 settingsSection("字符类型") {
@@ -41,18 +39,32 @@ struct SettingsView: View {
                         .onChange(of: typingSoundEnabled) { _, enabled in
                             if enabled { soundPlayer.play(typingSound) }
                         }
-                    Toggle("错误提示音", isOn: $errorSoundEnabled)
-                        .disabled(!typingSoundEnabled)
-                    Picker("按键声音", selection: $typingSound) {
+                    HStack(spacing: 2) {
                         ForEach(TypingSound.allCases) { sound in
-                            Text(sound.title).tag(sound)
+                            soundButton(title: sound.title, isSelected: typingSound == sound) {
+                                typingSound = sound
+                                soundPlayer.play(sound)
+                            }
                         }
                     }
-                    .pickerStyle(.segmented)
-                    .onChange(of: typingSound) { _, sound in
-                        soundPlayer.play(sound)
+                    .padding(2)
+                    .background(Theme.textSecondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
+                    Text("\(typingSound.detail)。点击即可试听；关闭后练习不播放。")
+                        .font(.callout)
+                        .foregroundColor(Theme.textSecondary)
+                    Toggle("错误提示音", isOn: $errorSoundEnabled)
+                        .disabled(!typingSoundEnabled)
+                    HStack(spacing: 2) {
+                        ForEach(ErrorSound.allCases) { sound in
+                            soundButton(title: sound.title, isSelected: errorSound == sound) {
+                                errorSound = sound
+                                soundPlayer.playError(sound)
+                            }
+                        }
                     }
-                    Text("\(typingSound.detail)。选择时会试听；关闭后练习不播放。")
+                    .padding(2)
+                    .background(Theme.textSecondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
+                    Text("点击即可试听；打错时播放所选音效。")
                         .font(.callout)
                         .foregroundColor(Theme.textSecondary)
                 }
@@ -85,6 +97,22 @@ struct SettingsView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.background)
+    }
+
+    private func soundButton(title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 13))
+                .foregroundColor(isSelected ? Theme.textPrimary : Theme.textSecondary)
+                .frame(maxWidth: .infinity, minHeight: 24)
+                .background(
+                    isSelected ? Theme.surface : Color.clear,
+                    in: RoundedRectangle(cornerRadius: 5)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private func settingsSection<Content: View>(
