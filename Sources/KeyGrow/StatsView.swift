@@ -9,6 +9,10 @@ struct StatsView: View {
     @Query(sort: \PracticeSession.startedAt, order: .reverse) private var sessions: [PracticeSession]
     var onBackToPractice: () -> Void
 
+    @State private var selectedDay: Date?
+    @State private var selectedSession: PracticeSession?
+    @State private var heatmapWeeks: Int = 52
+
     /// 最近最多 20 场，按时间正序，用于趋势图
     private var recentChronological: [PracticeSession] {
         Array(sessions.prefix(20).reversed())
@@ -23,6 +27,7 @@ struct StatsView: View {
                     LazyVStack(alignment: .leading, spacing: 28) {
                         overviewSection
                         trendSection
+                        heatmapSection
                         sessionListSection
                     }
                     .padding(.horizontal, 32)
@@ -32,6 +37,41 @@ struct StatsView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Theme.background)
             .navigationTitle("统计")
+        }
+        .overlay {
+            if let session = selectedSession {
+                GeometryReader { geometry in
+                    ZStack {
+                        Button {
+                            selectedSession = nil
+                        } label: {
+                            Color.black.opacity(0.12)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("关闭详情")
+                        NavigationStack {
+                            SessionDetailView(session: session)
+                                .toolbar {
+                                    ToolbarItem(placement: .cancellationAction) {
+                                        Button("关闭") { selectedSession = nil }
+                                            .keyboardShortcut(.cancelAction)
+                                    }
+                                }
+                        }
+                        .frame(
+                            width: min(1080, geometry.size.width - 48),
+                            height: min(700, geometry.size.height - 48)
+                        )
+                        .background(Theme.background)
+                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                        .shadow(color: .black.opacity(0.18), radius: 24, y: 8)
+                        .contentShape(Rectangle())
+                        .onTapGesture {}
+                    }
+                }
+            }
         }
     }
 
@@ -50,9 +90,22 @@ struct StatsView: View {
         .frame(maxWidth: .infinity, minHeight: 400)
     }
 
+    /// 本周周一 0 点，与热力图同一套周起始约定
+    private var weekStart: Date {
+        let calendar = Calendar.current
+        let today = PracticeHeatmapView.dayStart(for: Date.now)
+        let weekday = calendar.component(.weekday, from: today) // 1 = 周日
+        let daysSinceMonday = (weekday + 5) % 7
+        return calendar.date(byAdding: .day, value: -daysSinceMonday, to: today) ?? today
+    }
+
     private var overviewSection: some View {
         let totalElapsed = sessions.reduce(0) { $0 + $1.elapsedSeconds }
         let averageAccuracy = sessions.isEmpty ? 0 : sessions.reduce(0) { $0 + $1.accuracy } / Double(sessions.count)
+        let weekSeconds = sessions.filter { $0.startedAt >= weekStart }.reduce(0) { $0 + $1.elapsedSeconds }
+        let activeDays = Set(sessions.map { PracticeHeatmapView.dayStart(for: $0.startedAt) }).count
+        let bestWPM = sessions.map(\.wpm).max() ?? 0
+        let totalKeystrokes = sessions.reduce(0) { $0 + $1.totalKeystrokes }
         return VStack(alignment: .leading, spacing: 12) {
             Text("总览")
                 .font(.system(size: 16, weight: .semibold))
@@ -64,8 +117,41 @@ struct StatsView: View {
                     overviewItem(title: "最近 WPM", value: String(format: "%.0f", latest.wpm))
                 }
                 overviewItem(title: "平均准确率", value: String(format: "%.1f%%", averageAccuracy * 100))
+                Spacer()
             }
+            HStack(spacing: 0) {
+                secondaryItem(title: "本周有效时长", value: formatDuration(weekSeconds))
+                secondaryDivider()
+                secondaryItem(title: "活跃天数", value: "\(activeDays) 天")
+                secondaryDivider()
+                secondaryItem(title: "最佳 WPM", value: String(format: "%.0f", bestWPM))
+                secondaryDivider()
+                secondaryItem(title: "累计击键", value: "\(totalKeystrokes)")
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 10))
         }
+    }
+
+    private func secondaryItem(title: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(value)
+                .font(Theme.mono(15, weight: .semibold))
+                .foregroundColor(Theme.textPrimary)
+                .monospacedDigit()
+            Text(title)
+                .font(.system(size: 11))
+                .foregroundColor(Theme.textSecondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func secondaryDivider() -> some View {
+        Rectangle()
+            .fill(Theme.textSecondary.opacity(0.2))
+            .frame(width: 1, height: 26)
+            .padding(.horizontal, 12)
     }
 
     private func overviewItem(title: String, value: String) -> some View {
@@ -86,94 +172,162 @@ struct StatsView: View {
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundColor(Theme.textPrimary)
             if !recentChronological.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("WPM")
-                        .font(.subheadline)
-                        .foregroundColor(Theme.textSecondary)
-                    Chart(recentChronological, id: \.id) { session in
-                        LineMark(
-                            x: .value("时间", session.startedAt),
-                            y: .value("WPM", session.wpm)
-                        )
-                        .interpolationMethod(.linear)
-                        .foregroundStyle(Theme.accent)
-                    }
-                    .chartYAxisLabel("WPM")
-                    .frame(height: 140)
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("准确率")
-                        .font(.subheadline)
-                        .foregroundColor(Theme.textSecondary)
-                    Chart(recentChronological, id: \.id) { session in
-                        LineMark(
-                            x: .value("时间", session.startedAt),
-                            y: .value("准确率", session.accuracy * 100)
-                        )
-                        .interpolationMethod(.linear)
-                        .foregroundStyle(Theme.textPrimary)
-                    }
-                    .chartYAxisLabel("%")
-                    .frame(height: 140)
-                }
+                let wpmValues = recentChronological.map { (session: $0, value: $0.wpm) }
+                let accuracyValues = recentChronological.map { (session: $0, value: $0.accuracy * 100) }
+                trendChart(title: "WPM", values: wpmValues, color: Theme.accent, unit: "WPM")
+                trendChart(title: "准确率", values: accuracyValues, color: Theme.textPrimary, unit: "%")
             }
         }
+    }
+
+    private func trendChart(
+        title: String,
+        values: [(session: PracticeSession, value: Double)],
+        color: Color,
+        unit: String
+    ) -> some View {
+        let latest = values.last?.value ?? 0
+        let average = values.reduce(0) { $0 + $1.value } / Double(values.count)
+        let peak = values.map(\.value).max() ?? 0
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title)
+                    .font(.subheadline)
+                    .foregroundColor(Theme.textSecondary)
+                Spacer()
+                HStack(spacing: 18) {
+                    trendSummaryItem(name: "最近", value: latest, unit: unit)
+                    trendSummaryItem(name: "平均", value: average, unit: unit)
+                    trendSummaryItem(name: "最高", value: peak, unit: unit)
+                }
+            }
+            Chart {
+                ForEach(values, id: \.session.id) { item in
+                    LineMark(
+                        x: .value("时间", item.session.startedAt),
+                        y: .value(unit, item.value)
+                    )
+                    .interpolationMethod(.linear)
+                    .foregroundStyle(color)
+                }
+                RuleMark(y: .value("平均", average))
+                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
+                    .foregroundStyle(Theme.textSecondary)
+                if let last = values.last {
+                    PointMark(
+                        x: .value("时间", last.session.startedAt),
+                        y: .value(unit, last.value)
+                    )
+                    .symbolSize(36)
+                    .foregroundStyle(color)
+                }
+            }
+            .chartYAxisLabel(unit)
+            .chartXAxis {
+                AxisMarks(values: .automatic(desiredCount: 5)) { _ in
+                    AxisValueLabel()
+                        .font(.caption)
+                        .foregroundStyle(Theme.textSecondary)
+                    AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
+                        .foregroundStyle(Theme.textSecondary.opacity(0.25))
+                }
+            }
+            .chartYAxis {
+                AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { _ in
+                    AxisValueLabel()
+                        .font(.caption)
+                        .foregroundStyle(Theme.textSecondary)
+                    AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
+                        .foregroundStyle(Theme.textSecondary.opacity(0.25))
+                }
+            }
+            .frame(height: 140)
+        }
+    }
+
+    private func trendSummaryItem(name: String, value: Double, unit: String) -> some View {
+        VStack(alignment: .trailing, spacing: 2) {
+            Text(name)
+                .font(.caption)
+                .foregroundColor(Theme.textSecondary)
+            Text(String(format: unit == "%" ? "%.1f" : "%.0f", value))
+                .font(Theme.mono(13, weight: .semibold))
+                .foregroundColor(Theme.textPrimary)
+                .monospacedDigit()
+        }
+    }
+
+    private var heatmapSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("练习日历")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(Theme.textPrimary)
+                Spacer()
+                Picker("周数", selection: $heatmapWeeks) {
+                    Text("12 周").tag(12)
+                    Text("24 周").tag(24)
+                    Text("52 周").tag(52)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 200)
+            }
+            PracticeHeatmapView(
+                entries: PracticeHeatmapView.makeEntries(from: sessions),
+                weeks: heatmapWeeks,
+                selectedDay: $selectedDay
+            )
+        }
+        .onChange(of: heatmapWeeks) {
+            guard let selectedDay else { return }
+            if PracticeHeatmapView.dayStart(for: selectedDay) < PracticeHeatmapView.rangeStart(weeks: heatmapWeeks) {
+                self.selectedDay = nil
+            }
+        }
+    }
+
+    private var filteredSessions: [PracticeSession] {
+        guard let selectedDay else { return sessions }
+        let day = PracticeHeatmapView.dayStart(for: selectedDay)
+        return sessions.filter { PracticeHeatmapView.dayStart(for: $0.startedAt) == day }
     }
 
     private var sessionListSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("场次记录")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundColor(Theme.textPrimary)
-            LazyVStack(spacing: 8) {
-                ForEach(sessions) { session in
-                    NavigationLink(destination: SessionDetailView(session: session)) {
-                        sessionRow(session)
-                    }
-                    .buttonStyle(.plain)
+            HStack(alignment: .firstTextBaseline) {
+                Text("场次记录")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(Theme.textPrimary)
+                if let selectedDay {
+                    Text("· \(selectedDay.formatted(date: .abbreviated, time: .omitted)) · \(filteredSessions.count) 场")
+                        .font(.system(size: 12))
+                        .foregroundColor(Theme.textSecondary)
+                }
+                Spacer()
+                if selectedDay != nil {
+                    Button("全部记录") { selectedDay = nil }
+                        .font(.system(size: 12))
                 }
             }
-        }
-    }
-
-    private func sessionRow(_ session: PracticeSession) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(session.startedAt.formatted(date: .abbreviated, time: .shortened))
-                    .foregroundColor(Theme.textPrimary)
-                Spacer()
-                Text(session.mode.title)
-                    .font(.system(size: 12))
-                    .foregroundColor(Theme.accent)
-                Text("\(Int(session.timeLimitSeconds)) 秒")
-                    .font(.system(size: 12))
+            if filteredSessions.isEmpty {
+                Text("该日期暂无练习记录")
+                    .font(.system(size: 13))
                     .foregroundColor(Theme.textSecondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 24)
+                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 10))
+            } else {
+                if selectedDay != nil {
+                    DailySessionStatsView(sessions: filteredSessions)
+                }
+                SessionCardsView(
+                    sessions: filteredSessions,
+                    showsDate: selectedDay == nil
+                ) { session in
+                    selectedSession = session
+                }
             }
-            HStack(spacing: 20) {
-                statText("WPM", String(format: "%.0f", session.wpm))
-                statText("Raw", String(format: "%.0f", session.rawWPM))
-                statText("准确率", String(format: "%.1f%%", session.accuracy * 100))
-                statText("稳定性", String(format: "%.0f", session.consistency))
-            }
-            Text("正确 \(session.correctCharacters) · 错误 \(session.errorKeystrokes) · 修正 \(session.correctedErrors)")
-                .font(.system(size: 12))
-                .foregroundColor(Theme.textSecondary)
-                .monospacedDigit()
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 10))
-    }
-
-    private func statText(_ title: String, _ value: String) -> some View {
-        HStack(spacing: 4) {
-            Text(title)
-                .font(.system(size: 12))
-                .foregroundColor(Theme.textSecondary)
-            Text(value)
-                .font(Theme.mono(13))
-                .foregroundColor(Theme.textPrimary)
-                .monospacedDigit()
         }
     }
 
@@ -273,35 +427,12 @@ struct SessionDetailView: View {
     }
 
     private var speedChartSection: some View {
-        let samples = (session.speedSamples ?? []).sorted { $0.second < $1.second }
+        let samples = (session.speedSamples ?? [])
+            .sorted { $0.second < $1.second }
+            .map { SecondSample(second: $0.second, rawWPM: $0.rawWPM, correctWPM: $0.correctWPM) }
         return Group {
             if !samples.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("逐秒速度")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundColor(Theme.textPrimary)
-                    Chart {
-                        ForEach(samples, id: \.second) { sample in
-                            LineMark(
-                                x: .value("秒", sample.second),
-                                y: .value("WPM", sample.rawWPM),
-                                series: .value("系列", "Raw")
-                            )
-                            .interpolationMethod(.linear)
-                            .foregroundStyle(Theme.textSecondary)
-                            LineMark(
-                                x: .value("秒", sample.second),
-                                y: .value("WPM", sample.correctWPM),
-                                series: .value("系列", "正确")
-                            )
-                            .interpolationMethod(.linear)
-                            .foregroundStyle(Theme.accent)
-                        }
-                    }
-                    .chartYAxisLabel("WPM")
-                    .chartXAxisLabel("秒")
-                    .frame(height: 180)
-                }
+                SpeedChartView(samples: samples, finalWPM: session.wpm)
             }
         }
     }
