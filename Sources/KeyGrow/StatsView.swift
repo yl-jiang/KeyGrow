@@ -174,86 +174,9 @@ struct StatsView: View {
             if !recentChronological.isEmpty {
                 let wpmValues = recentChronological.map { (session: $0, value: $0.wpm) }
                 let accuracyValues = recentChronological.map { (session: $0, value: $0.accuracy * 100) }
-                trendChart(title: "WPM", values: wpmValues, color: Theme.accent, unit: "WPM")
-                trendChart(title: "准确率", values: accuracyValues, color: Theme.textPrimary, unit: "%")
+                SessionTrendChart(title: "WPM", values: wpmValues, color: Theme.accent, unit: "WPM")
+                SessionTrendChart(title: "准确率", values: accuracyValues, color: Theme.textPrimary, unit: "%")
             }
-        }
-    }
-
-    private func trendChart(
-        title: String,
-        values: [(session: PracticeSession, value: Double)],
-        color: Color,
-        unit: String
-    ) -> some View {
-        let latest = values.last?.value ?? 0
-        let average = values.reduce(0) { $0 + $1.value } / Double(values.count)
-        let peak = values.map(\.value).max() ?? 0
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(title)
-                    .font(.subheadline)
-                    .foregroundColor(Theme.textSecondary)
-                Spacer()
-                HStack(spacing: 18) {
-                    trendSummaryItem(name: "最近", value: latest, unit: unit)
-                    trendSummaryItem(name: "平均", value: average, unit: unit)
-                    trendSummaryItem(name: "最高", value: peak, unit: unit)
-                }
-            }
-            Chart {
-                ForEach(values, id: \.session.id) { item in
-                    LineMark(
-                        x: .value("时间", item.session.startedAt),
-                        y: .value(unit, item.value)
-                    )
-                    .interpolationMethod(.linear)
-                    .foregroundStyle(color)
-                }
-                RuleMark(y: .value("平均", average))
-                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
-                    .foregroundStyle(Theme.textSecondary)
-                if let last = values.last {
-                    PointMark(
-                        x: .value("时间", last.session.startedAt),
-                        y: .value(unit, last.value)
-                    )
-                    .symbolSize(36)
-                    .foregroundStyle(color)
-                }
-            }
-            .chartYAxisLabel(unit)
-            .chartXAxis {
-                AxisMarks(values: .automatic(desiredCount: 5)) { _ in
-                    AxisValueLabel()
-                        .font(.caption)
-                        .foregroundStyle(Theme.textSecondary)
-                    AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
-                        .foregroundStyle(Theme.textSecondary.opacity(0.25))
-                }
-            }
-            .chartYAxis {
-                AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { _ in
-                    AxisValueLabel()
-                        .font(.caption)
-                        .foregroundStyle(Theme.textSecondary)
-                    AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
-                        .foregroundStyle(Theme.textSecondary.opacity(0.25))
-                }
-            }
-            .frame(height: 140)
-        }
-    }
-
-    private func trendSummaryItem(name: String, value: Double, unit: String) -> some View {
-        VStack(alignment: .trailing, spacing: 2) {
-            Text(name)
-                .font(.caption)
-                .foregroundColor(Theme.textSecondary)
-            Text(String(format: unit == "%" ? "%.1f" : "%.0f", value))
-                .font(Theme.mono(13, weight: .semibold))
-                .foregroundColor(Theme.textPrimary)
-                .monospacedDigit()
         }
     }
 
@@ -273,6 +196,8 @@ struct StatsView: View {
                 .labelsHidden()
                 .frame(width: 200)
             }
+            // 大单元格会扩大日历滚动层；标题必须优先命中，避免周数选择被滚动层拦截。
+            .zIndex(1)
             PracticeHeatmapView(
                 entries: PracticeHeatmapView.makeEntries(from: sessions),
                 weeks: heatmapWeeks,
@@ -341,6 +266,220 @@ struct StatsView: View {
             return "\(hours) 小时 \(minutes) 分"
         }
         return String(format: "%.0f 分钟", (seconds / 60).rounded())
+    }
+}
+
+private struct SessionTrendChart: View {
+    private struct Point: Identifiable {
+        let number: Int
+        let session: PracticeSession
+        let value: Double
+        var id: UUID { session.id }
+    }
+
+    let title: String
+    let color: Color
+    let unit: String
+    private let points: [Point]
+    @State private var hoveredPointID: Point.ID?
+
+    init(
+        title: String,
+        values: [(session: PracticeSession, value: Double)],
+        color: Color,
+        unit: String
+    ) {
+        self.title = title
+        self.color = color
+        self.unit = unit
+        points = values.enumerated().map {
+            Point(number: $0.offset + 1, session: $0.element.session, value: $0.element.value)
+        }
+    }
+
+    private var average: Double {
+        points.reduce(0) { $0 + $1.value } / Double(points.count)
+    }
+
+    private var hoveredPoint: Point? {
+        points.first { $0.id == hoveredPointID }
+    }
+
+    private var yDomain: ClosedRange<Double> {
+        let values = points.map(\.value)
+        let minimum = values.min() ?? 0
+        let maximum = values.max() ?? 0
+        let padding = maximum > minimum
+            ? max((maximum - minimum) * 0.18, unit == "%" ? 0.5 : 1)
+            : (unit == "%" ? 2 : max(maximum * 0.1, 1))
+        let lower = max(0, minimum - padding)
+        let upper = unit == "%" ? min(100, maximum + padding) : maximum + padding
+        return lower...upper
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title)
+                    .font(.subheadline)
+                    .foregroundColor(Theme.textSecondary)
+                Spacer()
+                HStack(spacing: 18) {
+                    summaryItem(name: "最近", value: points.last?.value ?? 0)
+                    summaryItem(name: "平均", value: average)
+                    summaryItem(name: "最高", value: points.map(\.value).max() ?? 0)
+                }
+            }
+            Chart {
+                ForEach(points) { point in
+                    LineMark(
+                        x: .value("场次", point.number),
+                        y: .value(unit, point.value)
+                    )
+                    .interpolationMethod(.linear)
+                    .lineStyle(StrokeStyle(lineWidth: 1.8))
+                    .foregroundStyle(color)
+                    PointMark(
+                        x: .value("场次", point.number),
+                        y: .value(unit, point.value)
+                    )
+                    .symbolSize(point.id == hoveredPointID ? 100 : 30)
+                    .foregroundStyle(color)
+                }
+                RuleMark(y: .value("平均", average))
+                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
+                    .foregroundStyle(Theme.textSecondary)
+                if let hoveredPoint {
+                    RuleMark(x: .value("场次", hoveredPoint.number))
+                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                        .foregroundStyle(Theme.textSecondary.opacity(0.45))
+                }
+            }
+            .chartXScale(domain: 0.5...(Double(points.count) + 0.5))
+            .chartYScale(domain: yDomain)
+            .chartYAxisLabel(unit)
+            .chartXAxisLabel("场次（由早到晚）")
+            .chartXAxis {
+                AxisMarks(values: .automatic(desiredCount: 5)) { _ in
+                    AxisValueLabel()
+                        .font(.caption)
+                        .foregroundStyle(Theme.textSecondary)
+                    AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
+                        .foregroundStyle(Theme.textSecondary.opacity(0.25))
+                }
+            }
+            .chartYAxis {
+                AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { _ in
+                    AxisValueLabel()
+                        .font(.caption)
+                        .foregroundStyle(Theme.textSecondary)
+                    AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
+                        .foregroundStyle(Theme.textSecondary.opacity(0.25))
+                }
+            }
+            .chartOverlay { proxy in
+                GeometryReader { geometry in
+                    if let plotFrame = proxy.plotFrame {
+                        let plotOrigin = geometry[plotFrame].origin
+                        ZStack {
+                            Color.clear
+                                .contentShape(Rectangle())
+                                .onContinuousHover { phase in
+                                    switch phase {
+                                    case .active(let location):
+                                        updateHover(at: location, proxy: proxy, plotOrigin: plotOrigin)
+                                    case .ended:
+                                        hoveredPointID = nil
+                                    }
+                                }
+                            if let hoveredPoint,
+                               let x = proxy.position(forX: hoveredPoint.number),
+                               let y = proxy.position(forY: hoveredPoint.value) {
+                                tooltip(for: hoveredPoint)
+                                    .position(
+                                        x: min(max(plotOrigin.x + x, 128), geometry.size.width - 128),
+                                        y: min(max(plotOrigin.y + y - 76, 64), geometry.size.height - 64)
+                                    )
+                                    .allowsHitTesting(false)
+                            }
+                        }
+                    }
+                }
+            }
+            .frame(height: 150)
+            .accessibilityLabel("最近 \(points.count) 场\(title)趋势，按场次由早到晚排列")
+        }
+    }
+
+    private func updateHover(at location: CGPoint, proxy: ChartProxy, plotOrigin: CGPoint) {
+        guard let xValue = proxy.value(atX: location.x - plotOrigin.x, as: Double.self),
+              let point = points.first(where: { $0.number == Int(xValue.rounded()) }),
+              let x = proxy.position(forX: point.number),
+              let y = proxy.position(forY: point.value),
+              hypot(location.x - plotOrigin.x - x, location.y - plotOrigin.y - y) <= 22 else {
+            hoveredPointID = nil
+            return
+        }
+        hoveredPointID = point.id
+    }
+
+    private func tooltip(for point: Point) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("第 \(point.number) 场")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(Theme.textPrimary)
+                Spacer()
+                Text(point.session.startedAt.formatted(date: .abbreviated, time: .shortened))
+                    .font(.system(size: 11))
+                    .foregroundColor(Theme.textSecondary)
+            }
+            HStack(spacing: 20) {
+                tooltipMetric("WPM", String(format: "%.0f", point.session.wpm))
+                tooltipMetric("Raw", String(format: "%.0f", point.session.rawWPM))
+                tooltipMetric("准确率", String(format: "%.1f%%", point.session.accuracy * 100))
+            }
+            Text(String(
+                format: "有效 %.1f 秒 · 击键 %d · 错误 %d",
+                point.session.elapsedSeconds,
+                point.session.totalKeystrokes,
+                point.session.errorKeystrokes
+            ))
+            .font(.system(size: 11))
+            .foregroundColor(Theme.textSecondary)
+        }
+        .padding(12)
+        .frame(width: 256)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 10))
+        .overlay {
+            RoundedRectangle(cornerRadius: 10)
+                .stroke(Theme.textSecondary.opacity(0.18), lineWidth: 0.5)
+        }
+        .shadow(color: .black.opacity(0.14), radius: 12, y: 5)
+    }
+
+    private func tooltipMetric(_ name: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(name)
+                .font(.system(size: 10))
+                .foregroundColor(Theme.textSecondary)
+            Text(value)
+                .font(Theme.mono(13, weight: .semibold))
+                .foregroundColor(Theme.textPrimary)
+                .monospacedDigit()
+        }
+    }
+
+    private func summaryItem(name: String, value: Double) -> some View {
+        VStack(alignment: .trailing, spacing: 2) {
+            Text(name)
+                .font(.caption)
+                .foregroundColor(Theme.textSecondary)
+            Text(String(format: unit == "%" ? "%.1f" : "%.0f", value))
+                .font(Theme.mono(13, weight: .semibold))
+                .foregroundColor(Theme.textPrimary)
+                .monospacedDigit()
+        }
     }
 }
 

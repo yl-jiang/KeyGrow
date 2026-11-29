@@ -104,7 +104,7 @@ struct PracticeHeatmapView: View {
         let spacing = cellSize * Self.spacingRatio
         let gridWidth = CGFloat(columnCount) * cellSize + CGFloat(columnCount - 1) * spacing
         let isOverflowing = contentWidth > 0 && gridWidth > contentWidth - 24
-        let contentHeight = Self.monthLabelHeight + 7 * cellSize + 6 * spacing + Self.legendHeight + 4
+        let contentHeight = max(Self.monthLabelHeight, spacing) + 7 * cellSize + 6 * spacing + Self.legendHeight + 4
         HStack(alignment: .top, spacing: 0) {
             weekdayColumn(cellSize: cellSize, spacing: spacing)
             ScrollViewReader { proxy in
@@ -167,7 +167,7 @@ struct PracticeHeatmapView: View {
     private func weekdayColumn(cellSize: CGFloat, spacing: CGFloat) -> some View {
         VStack(spacing: spacing) {
             Spacer()
-                .frame(height: Self.monthLabelHeight - spacing)
+                .frame(height: max(Self.monthLabelHeight - spacing, 0))
             ForEach(0..<7, id: \.self) { row in
                 Text(row == 0 || row == 2 || row == 4 ? weekdayName(row) : " ")
                     .font(.system(size: 9))
@@ -188,7 +188,7 @@ struct PracticeHeatmapView: View {
             ForEach(0..<columnCount, id: \.self) { column in
                 VStack(spacing: spacing) {
                     Color.clear
-                        .frame(width: cellSize, height: Self.monthLabelHeight - spacing)
+                        .frame(width: cellSize, height: max(Self.monthLabelHeight - spacing, 0))
                         .overlay(alignment: .leading) {
                             Text(months[column] ?? " ")
                                 .font(.system(size: 9))
