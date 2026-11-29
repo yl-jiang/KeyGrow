@@ -1,6 +1,6 @@
 # KeyGrow
 
-<img align="right" width="128" src="assets/KeyGrow.png" alt="KeyGrow 图标">
+<img width="128" src="assets/KeyGrow.png" alt="KeyGrow 图标">
 
 一款原生、离线的 macOS 打字练习应用。以 Monkeytype 的专注体验为基础，根据近期单键错误和击键间隔，逐步增加弱键相关词汇。
 
