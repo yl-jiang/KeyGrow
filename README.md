@@ -3,6 +3,7 @@
   <h1>KeyGrow</h1>
   <p><strong>记录进步，也安排下一次练习。</strong></p>
   <p>一款原生、离线的 macOS 打字练习应用。<br>以 Monkeytype 的专注体验为基础，把近期表现转化为下一轮练习。</p>
+  <p><a href="https://github.com/yl-jiang/KeyGrow/releases/latest"><strong>下载最新 Release</strong></a></p>
 </div>
 
 <br>
