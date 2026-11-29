@@ -69,6 +69,7 @@ open dist/KeyGrow.app
 ### 公开发布
 - 目标仓库：https://github.com/yl-jiang/KeyGrow
 - 已补充 README、MIT LICENSE 和 README 图标；源码敏感信息扫描无匹配。构建产物、临时目录与本机练习数据库不进入版本库，第三方音效保留完整许可说明。
+- README 已按品牌区、练习页、智能建议、统计趋势、构建与快捷键重排，加入统一尺寸的练习、结算和统计演示截图；演示渲染代码不进入版本库。
 
 ### 安装图标排查
 用户反馈已安装版本无 Logo。排查确认此前没有可定位的独立安装副本。已将新包安装到 /Applications/KeyGrow.app，执行 touch、LaunchServices 注册和签名校验，并从安装路径通过 NSWorkspace 实际解析出键帽嫩芽图标。Spotlight 现可定位安装副本；应用已启动，输入焦点正常。
