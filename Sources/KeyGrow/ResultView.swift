@@ -5,6 +5,13 @@ struct ResultView: View {
     let result: SessionResult
     @ObservedObject var controller: PracticeController
     @State private var pendingAction: PendingAction?
+    @State private var confirmationChoice: ConfirmationChoice = .cancel
+    @FocusState private var confirmationFocused: Bool
+
+    private enum ConfirmationChoice {
+        case cancel
+        case confirm
+    }
 
     private enum PendingAction {
         case next
@@ -19,7 +26,7 @@ struct ResultView: View {
 
         var confirmTitle: String {
             switch self {
-            case .next: "下一场"
+            case .next: "开始下一场"
             case .retry: "重新练习"
             }
         }
@@ -59,14 +66,14 @@ struct ResultView: View {
                 planSection
 
                 HStack(spacing: 16) {
-                    Button("继续智能练习") { pendingAction = .next }
+                    Button("继续智能练习") { requestConfirmation(for: .next) }
                         .buttonStyle(.borderedProminent)
                         .tint(Theme.accent)
                         .foregroundColor(Theme.accentForeground)
                         .controlSize(.large)
                         .keyboardShortcut("n", modifiers: [])
                         .help("下一场练习（N）")
-                    Button("同文重试") { pendingAction = .retry }
+                    Button("同文重试") { requestConfirmation(for: .retry) }
                         .buttonStyle(.bordered)
                         .tint(Theme.accent)
                         .controlSize(.large)
@@ -81,25 +88,84 @@ struct ResultView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.background)
-        .alert(
-            pendingAction?.title ?? "",
-            isPresented: Binding(
-                get: { pendingAction != nil },
-                set: { if !$0 { pendingAction = nil } }
-            ),
-            presenting: pendingAction
-        ) { action in
-            Button("取消", role: .cancel) {}
-                .keyboardShortcut(.cancelAction)
-            Button(action.confirmTitle) {
-                switch action {
-                case .next: controller.continueSmart()
-                case .retry: controller.retrySameText()
+        .overlay {
+            if let pendingAction {
+                confirmationOverlay(for: pendingAction)
+            }
+        }
+    }
+
+    private func requestConfirmation(for action: PendingAction) {
+        confirmationChoice = .cancel
+        pendingAction = action
+    }
+
+    private func confirmationOverlay(for action: PendingAction) -> some View {
+        ZStack {
+            Color.black.opacity(0.16)
+                .contentShape(Rectangle())
+                .onTapGesture {}
+            VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(action.title)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundColor(Theme.textPrimary)
+                    Text(action.message)
+                        .font(.system(size: 13))
+                        .foregroundColor(Theme.textSecondary)
+                }
+                HStack {
+                    Text("← → 选择 · Return 确认 · Esc 取消")
+                        .font(.system(size: 11))
+                        .foregroundColor(Theme.textSecondary)
+                    Spacer()
+                    Button("取消") { pendingAction = nil }
+                        .buttonStyle(.bordered)
+                        .overlay { selectionRing(for: .cancel) }
+                    Button(action.confirmTitle) { perform(action) }
+                        .buttonStyle(.borderedProminent)
+                        .tint(Theme.accent)
+                        .foregroundColor(Theme.accentForeground)
+                        .overlay { selectionRing(for: .confirm) }
                 }
             }
-            .keyboardShortcut(.defaultAction)
-        } message: { action in
-            Text(action.message)
+            .padding(22)
+            .frame(width: 460)
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14))
+            .shadow(color: .black.opacity(0.20), radius: 24, y: 10)
+            .focusable()
+            .focused($confirmationFocused)
+            .focusEffectDisabled()
+            .onAppear { confirmationFocused = true }
+            .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
+                confirmationChoice = press.key == .leftArrow ? .cancel : .confirm
+                return .handled
+            }
+            .onKeyPress(.return) {
+                switch confirmationChoice {
+                case .cancel: pendingAction = nil
+                case .confirm: perform(action)
+                }
+                return .handled
+            }
+            .onKeyPress(.escape) {
+                pendingAction = nil
+                return .handled
+            }
+        }
+    }
+
+    private func selectionRing(for choice: ConfirmationChoice) -> some View {
+        RoundedRectangle(cornerRadius: 7)
+            .stroke(confirmationChoice == choice ? Theme.textPrimary : .clear, lineWidth: 2)
+            .padding(-3)
+    }
+
+    private func perform(_ action: PendingAction) {
+        pendingAction = nil
+        switch action {
+        case .next: controller.continueSmart()
+        case .retry: controller.retrySameText()
         }
     }
 
