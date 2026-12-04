@@ -191,7 +191,19 @@ final class SessionStore: ObservableObject {
         return sessions.reversed().map { session in
             SessionSnapshot(
                 startedAt: session.startedAt,
-                keyStats: (session.keyStats ?? []).map { $0.keyStatSummary }
+                keyStats: (session.keyStats ?? []).map { $0.keyStatSummary },
+                metrics: TypingMetrics(
+                    wpm: session.wpm,
+                    rawWPM: session.rawWPM,
+                    accuracy: session.accuracy,
+                    consistency: session.consistency,
+                    correctCharacters: session.correctCharacters,
+                    remainingErrors: session.remainingErrors,
+                    correctedErrors: session.correctedErrors,
+                    totalKeystrokes: session.totalKeystrokes,
+                    errorKeystrokes: session.errorKeystrokes,
+                    elapsed: .seconds(session.elapsedSeconds)
+                )
             )
         }
     }

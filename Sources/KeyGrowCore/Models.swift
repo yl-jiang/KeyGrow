@@ -62,6 +62,19 @@ public struct TypingMetrics: Codable, Hashable, Sendable {
     public var errorKeystrokes: Int
     /// 有效用时（扣除暂停），保留亚秒精度
     public var elapsed: Duration
+
+    public init(wpm: Double, rawWPM: Double, accuracy: Double, consistency: Double, correctCharacters: Int, remainingErrors: Int, correctedErrors: Int, totalKeystrokes: Int, errorKeystrokes: Int, elapsed: Duration) {
+        self.wpm = wpm
+        self.rawWPM = rawWPM
+        self.accuracy = accuracy
+        self.consistency = consistency
+        self.correctCharacters = correctCharacters
+        self.remainingErrors = remainingErrors
+        self.correctedErrors = correctedErrors
+        self.totalKeystrokes = totalKeystrokes
+        self.errorKeystrokes = errorKeystrokes
+        self.elapsed = elapsed
+    }
 }
 
 /// 一场练习的完整结算结果，可直接交给 UI 展示和持久化层保存。
@@ -77,10 +90,12 @@ public struct SessionResult: Codable, Hashable, Sendable {
 public struct SessionSnapshot: Codable, Hashable, Sendable {
     public var startedAt: Date
     public var keyStats: [KeyStatSummary]
+    public var metrics: TypingMetrics?
 
-    public init(startedAt: Date, keyStats: [KeyStatSummary]) {
+    public init(startedAt: Date, keyStats: [KeyStatSummary], metrics: TypingMetrics? = nil) {
         self.startedAt = startedAt
         self.keyStats = keyStats
+        self.metrics = metrics
     }
 }
 
