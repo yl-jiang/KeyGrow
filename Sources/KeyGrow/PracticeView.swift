@@ -5,6 +5,7 @@ import KeyGrowCore
 struct PracticeView: View {
     @ObservedObject var controller: PracticeController
     @ObservedObject var store: SessionStore
+    @ObservedObject var llmSettings: LLMSettingsStore
     @AppStorage("defaultDuration") private var defaultDuration = 60
     @AppStorage("showLiveMetrics") private var showLiveMetrics = true
     @AppStorage("typingSoundEnabled") private var typingSoundEnabled = false
@@ -19,8 +20,12 @@ struct PracticeView: View {
 
     var body: some View {
         Group {
-            if controller.phase == .result, let result = controller.result {
+            if controller.textGenerationState == .loading {
+                generatingView
+            } else if controller.phase == .result, let result = controller.result {
                 ResultView(result: result, controller: controller)
+            } else if case .failed(let message) = controller.textGenerationState {
+                generationFailedView(message)
             } else {
                 typingView
             }
@@ -42,6 +47,8 @@ struct PracticeView: View {
         .onChange(of: allowCapitals) { _, _ in syncSettings() }
         .onChange(of: allowNumbers) { _, _ in syncSettings() }
         .onChange(of: allowSymbols) { _, _ in syncSettings() }
+        .onReceive(llmSettings.$smartSource) { _ in syncSettings() }
+        .onReceive(llmSettings.$configuration) { _ in syncSettings() }
         .onReceive(timer) { _ in controller.tick() }
         .alert("提示", isPresented: Binding(
             get: { controller.errorMessage != nil },
@@ -73,7 +80,7 @@ struct PracticeView: View {
         VStack(spacing: 12) {
             ZStack {
                 HStack(spacing: 18) {
-                    optionButton(title: controller.mode == .smart ? "智能" : "自由", label: "练习模式") {
+                    optionButton(title: modeTitle, label: "练习模式") {
                         controller.setMode(controller.mode == .smart ? .free : .smart)
                     }
                     optionButton(
@@ -156,6 +163,62 @@ struct PracticeView: View {
                 .allowsHitTesting(false)
                 .padding(.bottom, 8)
         }
+    }
+
+    private var modeTitle: String {
+        guard controller.mode == .smart else { return "自由" }
+        return llmSettings.smartSource == .llm ? "智能·LLM" : "智能"
+    }
+
+    private var generatingView: some View {
+        VStack(spacing: 16) {
+            ProgressView()
+                .controlSize(.large)
+            Text("正在生成针对性短文…")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundColor(Theme.textPrimary)
+            Text("模型：\(llmSettings.configuration.modelName)")
+                .font(.callout)
+                .foregroundColor(Theme.textSecondary)
+            Button("取消") { controller.cancelTextGeneration() }
+                .buttonStyle(.plain)
+                .font(.system(size: 13))
+                .foregroundColor(Theme.textSecondary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(Theme.textSecondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func generationFailedView(_ message: String) -> some View {
+        VStack(spacing: 16) {
+            Text("短文生成失败")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundColor(Theme.textPrimary)
+            Text(message)
+                .font(.callout)
+                .foregroundColor(Theme.error)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 420)
+            HStack(spacing: 12) {
+                Button("重试") { controller.restart() }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(Theme.accentForeground)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 6)
+                    .background(Theme.accent, in: RoundedRectangle(cornerRadius: 6))
+                Button("改用算法") { llmSettings.setSmartSource(.algorithm) }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 13))
+                    .foregroundColor(Theme.textSecondary)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Theme.textSecondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func optionButton(title: String, label: String, hint: String = "点击切换", action: @escaping () -> Void) -> some View {

@@ -5,6 +5,7 @@ struct RootView: View {
     @Environment(\.modelContext) private var modelContext
     @StateObject private var store = SessionStore()
     @StateObject private var controller = PracticeController()
+    @StateObject private var llmSettings = LLMSettingsStore()
     @State private var selection: NavItem = .practice
     @AppStorage("sidebarVisible") private var showsSidebar = false
     @State private var hoveredItem: NavItem?
@@ -35,11 +36,11 @@ struct RootView: View {
             Group {
                 switch selection {
                 case .practice:
-                    PracticeView(controller: controller, store: store)
+                    PracticeView(controller: controller, store: store, llmSettings: llmSettings)
                 case .stats:
                     StatsView { selection = .practice }
                 case .settings:
-                    SettingsView(store: store, controller: controller)
+                    SettingsView(store: store, controller: controller, llmSettings: llmSettings)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -67,7 +68,7 @@ struct RootView: View {
         }
         .onAppear {
             store.attach(modelContext)
-            controller.attach(store)
+            controller.attach(store, llmSettings: llmSettings)
         }
     }
 

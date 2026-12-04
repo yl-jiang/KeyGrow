@@ -10,6 +10,19 @@ final class PracticeController: ObservableObject {
         case result
     }
 
+    enum TextGenerationState: Equatable {
+        case idle
+        case loading
+        case failed(String)
+    }
+
+    enum CoachingState: Equatable {
+        case idle
+        case loading
+        case loaded(SessionCoaching)
+        case failed(String)
+    }
+
     @Published private(set) var mode: PracticeMode = .smart
     @Published private(set) var duration: Int = 60
     /// 本场使用的训练计划（结算后 store 会派生出下一场计划，不影响此值）
@@ -24,11 +37,22 @@ final class PracticeController: ObservableObject {
     @Published private(set) var liveAccuracy: Double = 0
     @Published private(set) var result: SessionResult?
     @Published private(set) var phase: Phase = .typing
+    @Published private(set) var textGenerationState: TextGenerationState = .idle
+    @Published private(set) var coachingState: CoachingState = .idle
     @Published var showLiveMetrics: Bool = true
     @Published var focusToken = UUID()
     @Published var errorMessage: String?
 
     private var store: SessionStore?
+    private var llmSettings: LLMSettingsStore?
+    private let llmClient = LLMClient()
+    private var generationTask: Task<Void, Never>?
+    /// 每次生成请求分配新 id，过期响应到达时直接丢弃
+    private var generationID = UUID()
+    private var coachingTask: Task<Void, Never>?
+    private var coachingID = UUID()
+    private var activeSource: SmartPracticeSource = .algorithm
+    private var activeConfiguration: LLMConfiguration?
     private let soundPlayer = SoundEffectPlayer()
     private var typingSoundEnabled = false
     private var errorSoundEnabled = true
@@ -62,8 +86,11 @@ final class PracticeController: ObservableObject {
         }
     }
 
-    func attach(_ store: SessionStore) {
+    func attach(_ store: SessionStore, llmSettings: LLMSettingsStore) {
         self.store = store
+        self.llmSettings = llmSettings
+        activeSource = llmSettings.smartSource
+        activeConfiguration = llmSettings.configuration
         if !settingsSynced {
             sessionPlan = store.loadLatestPlan()
         }
@@ -79,12 +106,17 @@ final class PracticeController: ObservableObject {
         wordOptions: WordOptions
     ) {
         let optionsChanged = settingsSynced && self.wordOptions != wordOptions
+        let source = llmSettings?.smartSource ?? activeSource
+        let configuration = llmSettings?.configuration ?? activeConfiguration
+        let generationSourceChanged = settingsSynced && (source != activeSource || configuration != activeConfiguration)
         self.showLiveMetrics = showLiveMetrics
         self.typingSoundEnabled = typingSoundEnabled
         self.typingSound = typingSound
         self.errorSoundEnabled = errorSoundEnabled
         self.errorSound = errorSound
         self.wordOptions = wordOptions
+        self.activeSource = source
+        self.activeConfiguration = configuration
         if typingSoundEnabled {
             soundPlayer.prepare(typingSound)
             if errorSoundEnabled {
@@ -96,7 +128,7 @@ final class PracticeController: ObservableObject {
             duration = max(60, defaultDuration)
             sessionPlan = store?.loadLatestPlan() ?? sessionPlan
             begin(keepText: false)
-        } else if optionsChanged {
+        } else if optionsChanged || generationSourceChanged {
             begin(keepText: false)
         }
     }
@@ -134,13 +166,32 @@ final class PracticeController: ObservableObject {
     }
 
     private func begin(keepText: Bool) {
-        if !keepText || textCharacters.isEmpty {
-            let text = makeText()
-            fullText = text
-            textCharacters = Array(text)
-            wordRanges = computeWordRanges(textCharacters)
+        generationTask?.cancel()
+        generationTask = nil
+        generationID = UUID()
+        coachingTask?.cancel()
+        coachingTask = nil
+        coachingID = UUID()
+        coachingState = .idle
+        textGenerationState = .idle
+        errorMessage = nil
+        // 同文重试必须直接复用已有文本，不请求网络
+        if keepText, !textCharacters.isEmpty {
+            startSession(text: fullText)
+            return
         }
         sessionPlan = mode == .smart ? (store?.latestPlan ?? sessionPlan) : nil
+        if mode == .smart, activeSource == .llm {
+            beginLLMGeneration(plan: sessionPlan)
+        } else {
+            startSession(text: makeText())
+        }
+    }
+
+    private func startSession(text: String) {
+        fullText = text
+        textCharacters = Array(text)
+        wordRanges = computeWordRanges(textCharacters)
         engine = TypingEngine(targetText: fullText, timeLimit: .seconds(duration))
         hasSaved = false
         result = nil
@@ -153,13 +204,141 @@ final class PracticeController: ObservableObject {
         requestFocus()
     }
 
+    /// LLM 生成期间 engine=nil、pageText 清空；result phase 保留旧 result 供失败后返回。
+    private func beginLLMGeneration(plan: TrainingPlan?) {
+        guard let configuration = activeConfiguration else {
+            failGeneration("尚未配置 LLM 服务，请在设置中完成配置或改用算法。")
+            return
+        }
+        let requestID = UUID()
+        generationID = requestID
+        engine = nil
+        pageText = ""
+        pageOffset = 0
+        cursor = 0
+        textGenerationState = .loading
+        let recentSessions: [SessionSnapshot]
+        do {
+            recentSessions = try store?.recentSnapshots(limit: LLMPracticePromptBuilder.sessionWindow) ?? []
+        } catch {
+            failGeneration("读取历史练习数据失败：\(error.localizedDescription)")
+            return
+        }
+        let prompt = LLMPracticePromptBuilder().makePrompt(
+            currentResult: phase == .result ? result : nil,
+            recentSessions: recentSessions,
+            plan: plan,
+            duration: duration,
+            options: wordOptions
+        )
+        let requestDuration = duration
+        let requestOptions = wordOptions
+        let targetCharacters = plan?.targetCharacters ?? []
+        generationTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let content = try await llmClient.complete(
+                    configuration: configuration,
+                    systemPrompt: prompt.systemPrompt,
+                    userPrompt: prompt.userPrompt,
+                    maxTokens: prompt.maxTokens
+                )
+                let text = try LLMPracticeTextParser.parse(
+                    content,
+                    duration: requestDuration,
+                    options: requestOptions,
+                    targetCharacters: targetCharacters
+                )
+                guard !Task.isCancelled, generationID == requestID else { return }
+                textGenerationState = .idle
+                startSession(text: text)
+            } catch is CancellationError {
+                return
+            } catch let error as URLError where error.code == .cancelled {
+                return
+            } catch {
+                guard generationID == requestID else { return }
+                failGeneration(error.localizedDescription)
+            }
+        }
+    }
+
+    private func failGeneration(_ message: String) {
+        textGenerationState = .failed(message)
+        if phase == .result {
+            errorMessage = message
+        }
+    }
+
+    /// 取消进行中的 LLM 生成；result phase 回到 result 且不弹 alert。
+    func cancelTextGeneration() {
+        generationTask?.cancel()
+        generationTask = nil
+        generationID = UUID()
+        switch phase {
+        case .result:
+            textGenerationState = .idle
+        case .typing:
+            textGenerationState = .failed("已取消生成。可重试或在设置中改用算法。")
+        }
+    }
+
+    func retryCoaching() {
+        guard phase == .result, let result, mode == .smart, activeSource == .llm else { return }
+        beginCoaching(for: result)
+    }
+
+    private func beginCoaching(for result: SessionResult) {
+        coachingTask?.cancel()
+        let requestID = UUID()
+        coachingID = requestID
+        coachingState = .loading
+        guard let configuration = activeConfiguration else {
+            coachingState = .failed("尚未配置 LLM 服务，无法生成训练建议。")
+            return
+        }
+        let recentSessions: [SessionSnapshot]
+        do {
+            recentSessions = try store?.recentSnapshots(limit: LLMPracticePromptBuilder.sessionWindow) ?? []
+        } catch {
+            coachingState = .failed("读取历史练习数据失败：\(error.localizedDescription)")
+            return
+        }
+        let prompt = LLMCoachingPromptBuilder().makePrompt(
+            currentResult: result,
+            recentSessions: recentSessions,
+            nextPlan: nextPlan
+        )
+        coachingTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let content = try await llmClient.complete(
+                    configuration: configuration,
+                    systemPrompt: prompt.systemPrompt,
+                    userPrompt: prompt.userPrompt,
+                    maxTokens: prompt.maxTokens
+                )
+                let coaching = try LLMCoachingParser.parse(content)
+                guard !Task.isCancelled, coachingID == requestID else { return }
+                coachingState = .loaded(coaching)
+            } catch is CancellationError {
+                return
+            } catch let error as URLError where error.code == .cancelled {
+                return
+            } catch {
+                guard coachingID == requestID else { return }
+                coachingState = .failed(error.localizedDescription)
+            }
+        }
+    }
+
     private func makeText() -> String {
         let count = max(220, Int((Double(duration) / 60 * 220).rounded(.up)))
         let seed = UInt64(Date.now.timeIntervalSince1970 * 1000) ^ UInt64.random(in: .min ... .max)
         let generator = WordGenerator(seed: seed)
-        let targets = mode == .smart ? (store?.latestPlan?.targetCharacters ?? sessionPlan?.targetCharacters ?? []) : []
-        let ratio = mode == .smart ? (store?.latestPlan?.targetRatio ?? sessionPlan?.targetRatio ?? 0.1) : 0
-        let level = store?.latestPlan?.level ?? sessionPlan?.level ?? .beginner
+        let targets = mode == .smart ? (sessionPlan?.targetCharacters ?? []) : []
+        let ratio = mode == .smart ? (sessionPlan?.targetRatio ?? 0.1) : 0
+        let level = sessionPlan?.level ?? .beginner
         return generator.makeWords(
             count: count,
             targetCharacters: targets,
@@ -270,6 +449,9 @@ final class PracticeController: ObservableObject {
             nextPlan = store?.latestPlan
         } catch {
             errorMessage = "保存练习结果失败：\(error.localizedDescription)"
+        }
+        if mode == .smart, activeSource == .llm {
+            beginCoaching(for: sessionResult)
         }
     }
 

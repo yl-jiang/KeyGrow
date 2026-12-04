@@ -62,6 +62,7 @@ struct ResultView: View {
 
                 SpeedChartView(samples: result.samples, finalWPM: result.metrics.wpm)
 
+                coachingSection
                 weakKeysSection
                 planSection
 
@@ -178,6 +179,90 @@ struct ResultView: View {
                 .font(.system(size: 13))
                 .foregroundColor(Theme.textSecondary)
         }
+    }
+
+    @ViewBuilder
+    private var coachingSection: some View {
+        switch controller.coachingState {
+        case .idle:
+            EmptyView()
+        case .loading:
+            coachingCard {
+                HStack(spacing: 10) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("正在分析本场表现…")
+                        .font(.callout)
+                        .foregroundColor(Theme.textSecondary)
+                }
+            }
+        case .loaded(let coaching):
+            coachingCard {
+                Text(coaching.summary)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundColor(Theme.textPrimary)
+                    .lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                Label(coaching.strength, systemImage: "checkmark.circle.fill")
+                    .font(.callout)
+                    .foregroundColor(Theme.accent)
+                    .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(Array(coaching.suggestions.enumerated()), id: \.offset) { index, suggestion in
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            Text("\(index + 1).")
+                                .font(Theme.mono(13, weight: .semibold))
+                                .foregroundColor(Theme.accent)
+                            Text(suggestion)
+                                .font(.callout)
+                                .foregroundColor(Theme.textPrimary)
+                                .lineSpacing(3)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+                Divider()
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("下一场重点")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(Theme.accent)
+                    Text(coaching.nextFocus)
+                        .font(.callout)
+                        .foregroundColor(Theme.textPrimary)
+                        .lineSpacing(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        case .failed(let message):
+            coachingCard {
+                Text(message)
+                    .font(.callout)
+                    .foregroundColor(Theme.error)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("重新生成建议") { controller.retryCoaching() }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(Theme.accent)
+            }
+        }
+    }
+
+    private func coachingCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Label("LLM 训练建议", systemImage: "sparkles")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(Theme.textPrimary)
+                Spacer()
+                Text("AI 生成")
+                    .font(.caption)
+                    .foregroundColor(Theme.textSecondary)
+            }
+            content()
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
     }
 
     /// 慢速判定：本场所有 median interval 的中位数 × TrainingPlanner.slowThreshold，
