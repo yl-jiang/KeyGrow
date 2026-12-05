@@ -79,6 +79,7 @@ struct SpeedChartView: View {
                     x: .value("秒", sample.second),
                     y: .value("WPM", sample.correctWPM)
                 )
+                .interpolationMethod(.monotone)
                 .foregroundStyle(
                     .linearGradient(
                         colors: [Theme.accent.opacity(0.16), Theme.accent.opacity(0.02)],
@@ -91,7 +92,7 @@ struct SpeedChartView: View {
                     y: .value("WPM", sample.rawWPM),
                     series: .value("系列", "Raw")
                 )
-                .interpolationMethod(.linear)
+                .interpolationMethod(.monotone)
                 .lineStyle(StrokeStyle(lineWidth: 1))
                 .foregroundStyle(Theme.textSecondary)
                 LineMark(
@@ -99,7 +100,7 @@ struct SpeedChartView: View {
                     y: .value("WPM", sample.correctWPM),
                     series: .value("系列", "正确")
                 )
-                .interpolationMethod(.linear)
+                .interpolationMethod(.monotone)
                 .lineStyle(StrokeStyle(lineWidth: 2))
                 .foregroundStyle(Theme.accent)
             }
